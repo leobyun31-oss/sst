@@ -135,6 +135,10 @@ textarea{min-height:110px;resize:vertical}
 
 td.pts{font-weight:700;color:var(--fg);font-variant-numeric:tabular-nums;line-height:1.15}
 td.pts small{display:block;font-size:10px;font-weight:500;color:var(--muted)}
+.mvb{display:inline-block;font:700 11px var(--f-body);border-radius:999px;padding:2px 8px;margin-left:6px;white-space:nowrap;vertical-align:middle}
+.mvb.up{background:color-mix(in srgb,var(--court) 16%,var(--surface));color:var(--court)}
+.mvb.dn{background:color-mix(in srgb,var(--loss) 14%,var(--surface));color:var(--loss)}
+.mvb.po{background:var(--ball);color:var(--ball-ink)}
 td.pts .prog{display:inline-block;font:600 11px var(--f-body);color:var(--muted);background:var(--bar);border-radius:999px;padding:2px 8px;white-space:nowrap}
 .eld{font:600 11px var(--f-mono);color:var(--muted);margin-left:4px}.pm .sc .eld{display:block;margin:2px 0 0;text-align:right}
 a.mname{color:inherit;text-decoration:none;font-weight:600;display:inline-flex;align-items:center;gap:4px;padding:4px 0}
@@ -605,6 +609,10 @@ const tchip=(t,withRange)=>`<span class="tchip ${t.k}">${t.group} · ${t.grade}<
    시작 점수: 시즌 시작 전 마지막 분기대회 조(승강 반영) A 1,050 · B 1,000 · C 950, 대회 기록이 없으면 C */
 const ELO={K:32,base:{A:1050,B:1000,C:950},seasons:[
   {start:"2026-12-01",label:"2026-27 시즌",moves:{m_5783e00f5976:"A",m_714d5d4cb577:"A",m_f1f669bd2641:"B",m_387ff9b529c4:"B"}}]};
+/* 분기대회 결과 표시: 대회 id → {회원 id: up 승급 · down 강등 · po 승급전 예정} */
+const TMARKS={t_2012e88f3fc1:{m_714d5d4cb577:"up",m_5783e00f5976:"up",m_f1f669bd2641:"down",m_387ff9b529c4:"down",m_33ca6e2ce2ea:"po",m_53a126495164:"po",m_db92cd5f2fa3:"po",m_b2253fb582c4:"po"}};
+const tmark=(tid,g,id)=>{const k=(TMARKS[tid]||{})[id];if(!k)return"";const i=TG.indexOf(g);
+  return k==="up"?`<span class="mvb up">▲ ${TG[i-1]||g}조 승급</span>`:k==="down"?`<span class="mvb dn">▼ ${TG[i+1]||g}조 강등</span>`:`<span class="mvb po">승급전 예정</span>`};
 const seasonOf=d=>{let s=null;ELO.seasons.forEach(x=>{if(x.start<=d)s=x});return s};
 const fmtD=d=>d.replace(/-/g,".");
 function seasonGrade(id,ss){
@@ -1076,7 +1084,7 @@ function renderTour(){
   if(!gs.length){view.innerHTML=h+`<div class="empty"><b>아직 조 배정이 없어요</b>${isAdmin()?"'편집'에서 참석자를 조에 배정하세요.":""}</div></div>`;return}
   const g=S.tgrp,stn=tStandings(t,g),gm=all.filter(m=>m.grp===g).sort((a,b)=>a.no-b.no);
   h+=`<h3 class="small" style="margin-top:16px">${g}조 순위 <span class="sub" style="font-weight:400">· 평균 승점(승 3·무 1·패 0) → 총 승점 → 게임 득실 → 득점 순</span></h3><div class="tbl-wrap" style="margin-top:6px"><table class="tstand" style="min-width:0"><thead><tr><th>순위</th><th>이름</th><th>경기</th><th>승</th><th>무</th><th>패</th><th>평균 승점</th><th>득실</th><th>득점</th></tr></thead><tbody>`+
-    stn.map(p=>`<tr><td class="rk"><span class="rank ${p.g&&p.rk<=3?"r"+p.rk:""}">${p.g?p.rk:"–"}</span></td><td class="name"><button class="pbtn" data-pid="${esc(p.id)}">${esc(nameOf(p.id))}</button></td><td>${p.g}</td><td>${p.w}</td><td>${p.d}</td><td>${p.l}</td><td class="pts">${p.g?p.avg.toFixed(2):"–"}<small>${p.pts}점</small></td><td>${p.diff>0?`<span class="pos">+${p.diff}</span>`:p.diff<0?`<span class="neg">${p.diff}</span>`:"0"}</td><td>${p.gf}</td></tr>`).join("")+`</tbody></table></div></div>`;
+    stn.map(p=>`<tr><td class="rk"><span class="rank ${p.g&&p.rk<=3?"r"+p.rk:""}">${p.g?p.rk:"–"}</span></td><td class="name"><button class="pbtn" data-pid="${esc(p.id)}">${esc(nameOf(p.id))}</button>${tmark(t.id,g,p.id)}</td><td>${p.g}</td><td>${p.w}</td><td>${p.d}</td><td>${p.l}</td><td class="pts">${p.g?p.avg.toFixed(2):"–"}<small>${p.pts}점</small></td><td>${p.diff>0?`<span class="pos">+${p.diff}</span>`:p.diff<0?`<span class="neg">${p.diff}</span>`:"0"}</td><td>${p.gf}</td></tr>`).join("")+`</tbody></table></div></div>`;
   h+=`<div class="card"><h3 class="small">${g}조 대진 · ${gm.filter(m=>m.scoreA!==null).length}/${gm.length}경기 완료</h3><p class="sub">${t.status==="published"?"경기가 끝나면 참가자 누구나 '결과 입력'으로 스코어를 넣어 주세요. 순위에 바로 반영돼요.":t.status==="closed"?"종료된 대회예요.":"게시 후 결과를 입력할 수 있어요."}</p><div style="margin-top:4px">`+
     (gm.length?gm.map(m=>{const has=m.scoreA!==null,aw=has&&m.scoreA>m.scoreB,bw=has&&m.scoreB>m.scoreA;
       let act="";if(canEnter(t,m))act=`<button class="link go" type="button" data-tent="${esc(m.id)}">${has?"수정":"결과 입력"}</button>`+(isAdmin()&&has?`<button class="link" type="button" data-tclr="${esc(m.id)}">지우기</button>`:"");
