@@ -135,6 +135,7 @@ textarea{min-height:110px;resize:vertical}
 
 td.pts{font-weight:700;color:var(--fg);font-variant-numeric:tabular-nums;line-height:1.15}
 td.pts small{display:block;font-size:10px;font-weight:500;color:var(--muted)}
+.rklist{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.rklist span{font:500 12px var(--f-body);color:var(--muted);background:var(--bar);border-radius:999px;padding:3px 10px}.rklist b{color:var(--fg);font-family:var(--f-mono);margin-left:2px}
 .mvb{display:inline-block;font:700 11px var(--f-body);border-radius:999px;padding:2px 8px;margin-left:6px;white-space:nowrap;vertical-align:middle}
 .mvb.up{background:color-mix(in srgb,var(--court) 16%,var(--surface));color:var(--court)}
 .mvb.dn{background:color-mix(in srgb,var(--loss) 14%,var(--surface));color:var(--loss)}
@@ -759,6 +760,7 @@ function chartSvg(pts){
   pts.forEach((p,i)=>{if(p.rank)seg.push([x(i),y(p.rank)]);else if(seg.length){segs.push(seg);seg=[]}});if(seg.length)segs.push(seg);
   segs.forEach(sg=>{s+=`<polyline points="${sg.map(q=>q.join(",")).join(" ")}" fill="none" stroke="var(--fg)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`});
   pts.forEach((p,i)=>{if(!p.rank)return;const last=i===pts.length-1||!pts.slice(i+1).some(q=>q.rank);
+    if(!last){const ty=y(p.rank)<T+16?y(p.rank)+20:y(p.rank)-10;s+=`<text x="${x(i)}" y="${ty}" text-anchor="middle" style="fill:var(--fg);font-family:var(--f-mono);font-weight:700;font-size:11px;paint-order:stroke;stroke:var(--surface);stroke-width:3px">${p.rank}</text>`}
     s+=p.played?`<circle cx="${x(i)}" cy="${y(p.rank)}" r="${last?6:4}" fill="var(--court)" stroke="var(--surface)" stroke-width="2"/>`:`<circle cx="${x(i)}" cy="${y(p.rank)}" r="3.5" fill="var(--surface)" stroke="var(--fg)" stroke-width="1.5"/>`;
     if(last){const lx=x(i),ly=y(p.rank),txt=`현재 ${p.rank}위`,w=txt.length*9+16,bx=Math.min(Math.max(lx-w/2,L),W-Rp-w),by=ly<T+34?ly+12:ly-36;
       s+=`<rect x="${bx}" y="${by}" width="${w}" height="24" rx="12" fill="${p.rank===1?"var(--ball)":"var(--fg)"}"/><text x="${bx+w/2}" y="${by+16}" text-anchor="middle" style="fill:${p.rank===1?"var(--ball-ink)":"var(--surface)"};font-family:var(--f-body);font-weight:700;font-size:13px">${txt}</text>`;
@@ -782,7 +784,7 @@ function openPlayer(pid,from){
   h+=recordCardHtml(pid,ms);
   h+=`<div><h3 class="small">순위 변화</h3><p class="sub">경기가 있었던 날마다 그날까지의 누적 기록으로 계산한 순위예요.</p></div>`;
   if(!rk.length)h+=`<div class="notice">아직 순위 기록이 없어요. ${S.minGames}경기 이상 치르면 그때부터 순위 변화가 그려져요.${me?` (현재 ${me.g}경기)`:""}</div>`;
-  else h+=`<div class="chart">${chartSvg(pts)}</div><div class="legend"><span><i style="background:var(--court)"></i>경기한 날</span><span><i style="border:1.5px solid var(--fg);background:var(--surface)"></i>경기 없이 순위만 변동</span></div>`;
+  else h+=`<div class="chart">${chartSvg(pts)}</div><div class="legend"><span><i style="background:var(--court)"></i>경기한 날</span><span><i style="border:1.5px solid var(--fg);background:var(--surface)"></i>경기 없이 순위만 변동</span></div><div class="rklist">${rk.map(p=>`<span>${p.date.slice(5).replace("-","/")} <b>${p.rank}위</b></span>`).join("")}</div>`;
   h+=`<div><h3 class="small">최근 경기</h3>`;
   if(!mine.length)h+=`<p class="sub">이 기간에 치른 경기가 없어요.</p>`;
   mine.slice(0,10).forEach(m=>{const inA=m.teamA.includes(pid),my=inA?m.teamA:m.teamB,op=inA?m.teamB:m.teamA,ms_=inA?m.scoreA:m.scoreB,os=inA?m.scoreB:m.scoreA,r=ms_>os?"W":ms_<os?"L":"D";
