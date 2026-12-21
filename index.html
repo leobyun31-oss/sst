@@ -135,6 +135,8 @@ textarea{min-height:110px;resize:vertical}
 
 td.pts{font-weight:700;color:var(--fg);font-variant-numeric:tabular-nums;line-height:1.15}
 td.pts small{display:block;font-size:10px;font-weight:500;color:var(--muted)}
+td.pts .prog{display:inline-block;font:600 11px var(--f-body);color:var(--muted);background:var(--bar);border-radius:999px;padding:2px 8px;white-space:nowrap}
+.eld{font:600 11px var(--f-mono);color:var(--muted);margin-left:4px}.pm .sc .eld{display:block;margin:2px 0 0;text-align:right}
 a.mname{color:inherit;text-decoration:none;font-weight:600;display:inline-flex;align-items:center;gap:4px;padding:4px 0}
 a.mname svg{color:var(--court);opacity:.75}
 a.mname:hover{color:var(--court)}
@@ -598,8 +600,46 @@ const cmp=(a,b)=>cmpPts(a,b)||nameOf(a.id).localeCompare(nameOf(b.id),"ko");
 const TIERS={A:{k:"A",group:"A조",grade:"프라임",range:"1~10위"},B:{k:"B",group:"B조",grade:"초이스",range:"11~20위"},C:{k:"C",group:"C조",grade:"셀렉트",range:"21위 이하"}};
 const tierOf=rk=>rk<=10?TIERS.A:rk<=20?TIERS.B:TIERS.C;
 const tchip=(t,withRange)=>`<span class="tchip ${t.k}">${t.group} · ${t.grade}</span>${withRange?` <span>${t.range}</span>`:""}`;
-/* 순위 매기기: 기준 충족자만, 완전 동률은 같은 순위 */
+/* ===== 실력점수(레이팅): 시즌 시작일 경기부터 적용 =====
+   두 팀 평균 점수로 예상 승률 E=1/(1+10^((상대−우리)/400)) → 변동 = K×(결과−E) (승 1 · 무 0.5 · 패 0), 진 팀은 같은 만큼 차감
+   시작 점수: 시즌 시작 전 마지막 분기대회 조(승강 반영) A 1,050 · B 1,000 · C 950, 대회 기록이 없으면 C */
+const ELO={K:32,base:{A:1050,B:1000,C:950},seasons:[
+  {start:"2026-12-01",label:"2026-27 시즌",moves:{m_5783e00f5976:"A",m_714d5d4cb577:"A",m_f1f669bd2641:"B",m_387ff9b529c4:"B"}}]};
+const seasonOf=d=>{let s=null;ELO.seasons.forEach(x=>{if(x.start<=d)s=x});return s};
+const fmtD=d=>d.replace(/-/g,".");
+function seasonGrade(id,ss){
+  if(ss.moves&&ss.moves[id])return ss.moves[id];
+  const ts=S.tourneys.filter(t=>t.date&&t.date<ss.start&&t.groups).sort((a,b)=>b.date.localeCompare(a.date));
+  for(const t of ts)for(const k of ["A","B","C"])if((t.groups[k]||[]).includes(id))return k;
+  return "C";
+}
+function seasonMatches(ss,until){return S.matches.filter(m=>m.date>=ss.start&&m.date<=until&&seasonOf(m.date)===ss)}
+function eloRun(ss,until){
+  const R={},D={},G={};
+  [...seasonMatches(ss,until)].sort(byTime).forEach(m=>{
+    [...m.teamA,...m.teamB].forEach(p=>{if(R[p]==null){G[p]=seasonGrade(p,ss);R[p]=ELO.base[G[p]]}});
+    const ra=(R[m.teamA[0]]+R[m.teamA[1]])/2,rb=(R[m.teamB[0]]+R[m.teamB[1]])/2,E=1/(1+Math.pow(10,(rb-ra)/400));
+    const sc=m.scoreA>m.scoreB?1:m.scoreA<m.scoreB?0:.5,dl=ELO.K*(sc-E);
+    m.teamA.forEach(p=>R[p]+=dl);m.teamB.forEach(p=>R[p]-=dl);D[m.id]=dl;
+  });
+  return {R,D,G};
+}
+/* 경기별 점수 변동 (A팀 기준, B팀은 반대) */
+function eloDeltas(){const D={};ELO.seasons.forEach(ss=>Object.assign(D,eloRun(ss,"9999-12-31").D));return D}
+const fmtDl=v=>{const n=Math.round(Math.abs(v));return n?(v>0?"+":"−")+n:"±0"};
+/* 순위 매기기: 기준 충족자만, 완전 동률은 같은 순위
+   - 마지막 경기가 시즌(실력점수) 기간이면: 시즌 시작일부터 그 날까지 누적 실력점수 순
+   - 그 전 기간이면: 경기당 평균 승점 순 */
 function ranked(ms){
+  const last=ms.reduce((a,m)=>m.date>a?m.date:a,""),ss=last?seasonOf(last):null;
+  if(ss){
+    const E=eloRun(ss,last);
+    const st=compute(seasonMatches(ss,last)).map(p=>({...p,elo:E.R[p.id],grade0:E.G[p.id]}));
+    const ce=(a,b)=>b.elo-a.elo||cmp(a,b);
+    const q=st.filter(p=>p.g>=S.minGames).sort(ce),u=st.filter(p=>p.g<S.minGames).sort((a,b)=>b.g-a.g||cmp(a,b));
+    let rk=0,prev=null;q.forEach((p,i)=>{if(!prev||Math.round(prev.elo*100)!==Math.round(p.elo*100))rk=i+1;prev=p;p.rk=rk;p.tier=tierOf(rk)});
+    return {q,u,all:st,elo:ss,last};
+  }
   const st=compute(ms);
   const q=st.filter(p=>p.g>=S.minGames).sort(cmp),u=st.filter(p=>p.g<S.minGames).sort(cmp);
   let rk=0,prev=null;q.forEach((p,i)=>{if(!prev||cmp(prev,p)!==0)rk=i+1;prev=p;p.rk=rk;p.tier=tierOf(rk)});
@@ -610,7 +650,7 @@ function rowHtml(p,unr){
   const d=p.diff>0?`<span class="pos">+${p.diff}</span>`:p.diff<0?`<span class="neg">${p.diff}</span>`:"0";
   const form=p.form.map(f=>`<i class="${f}">${f==="W"?"승":f==="L"?"패":"무"}</i>`).join("");
   const rc=unr?`<span class="rank">–</span>`:`<span class="rank ${p.rk<=3?"r"+p.rk:""}">${p.rk}</span>`;
-  return `<tr class="${unr?"unranked":""}"><td class="rk">${rc}</td><td class="name"><button class="pbtn" data-pid="${esc(p.id)}">${esc(nameOf(p.id))}</button>${badgeHtml(p.id)}</td><td>${p.g}</td><td>${p.w}</td><td>${p.d}</td><td>${p.l}</td><td class="pts">${p.g?p.avg.toFixed(2):"–"}<small>${p.pts}점</small></td><td><div class="rate"><div class="b"><i style="width:${pct}%"></i></div>${pct}%</div></td><td>${d}</td><td style="text-align:left;padding-left:10px"><span class="form">${form}</span></td></tr>`;
+  return `<tr class="${unr?"unranked":""}"><td class="rk">${rc}</td><td class="name"><button class="pbtn" data-pid="${esc(p.id)}">${esc(nameOf(p.id))}</button>${badgeHtml(p.id)}</td><td>${p.g}</td><td>${p.w}</td><td>${p.d}</td><td>${p.l}</td>${p.elo!=null?`<td class="pts">${unr?`<span class="prog">${p.g}/${S.minGames}경기</span>`:Math.round(p.elo).toLocaleString()}${unr?"":`<small>평균 승점 ${p.avg.toFixed(2)}</small>`}</td>`:`<td class="pts">${p.g?p.avg.toFixed(2):"–"}<small>${p.pts}점</small></td>`}<td><div class="rate"><div class="b"><i style="width:${pct}%"></i></div>${pct}%</div></td><td>${d}</td><td style="text-align:left;padding-left:10px"><span class="form">${form}</span></td></tr>`;
 }
 /* 순위 보기: 개인별 / 팀별(같이 뛴 2인 조합) + 이름 검색 */
 const TEAM_MIN=3;
@@ -646,8 +686,9 @@ function renderRank(){
   $("#sMatches").textContent=ms.length;$("#sPlayers").textContent=R.all.length;
   const last=ms.reduce((a,m)=>m.date>a?m.date:a,"");$("#sLast").textContent=last?last.slice(5).replace("-","/"):"-";
   $("#rankTitle").textContent=team?"팀별 순위":"개인별 순위";
-  $("#rankSub").textContent=team?`${periodLabel()} · 함께 뛴 2인 조합 기준 · 경기당 평균 승점(승 3·무 1·패 0) 순 · 최소 ${TEAM_MIN}경기 이상 순위 산정`:`${periodLabel()} · 경기당 평균 승점(승 3·무 1·패 0) 순 · 같으면 총 승점 → 게임 득실 → 득점 · 최소 ${S.minGames}경기 이상 순위 산정`;
-  $("#rankHint").textContent=team?"이름을 누르면 그 선수의 순위 변화를 볼 수 있어요. 같은 2명이 한 팀으로 뛴 경기만 모아서 계산해요.":"이름을 누르면 그 선수의 순위 변화를 볼 수 있어요.";
+  const eloOn=!team&&R.elo;
+  $("#rankSub").textContent=eloOn?`실력점수 순 · ${R.elo.label} (${fmtD(R.elo.start)} 경기부터 ${fmtD(R.last)}까지 누적) · 최소 ${S.minGames}경기 이상 순위 산정`:team?`${periodLabel()} · 함께 뛴 2인 조합 기준 · 경기당 평균 승점(승 3·무 1·패 0) 순 · 최소 ${TEAM_MIN}경기 이상 순위 산정`:`${periodLabel()} · 경기당 평균 승점(승 3·무 1·패 0) 순 · 같으면 총 승점 → 게임 득실 → 득점 · 최소 ${S.minGames}경기 이상 순위 산정`;
+  $("#rankHint").textContent=eloOn?`시작 점수 A조 ${ELO.base.A.toLocaleString()} · B조 ${ELO.base.B.toLocaleString()} · C조 ${ELO.base.C}점. 이기면 오르고 지면 그만큼 내려가요. 센 상대를 이길수록 더 많이 올라요. 점수는 ${S.minGames}경기부터 공개돼요. 이름을 누르면 순위 변화를 볼 수 있어요.`:team?"이름을 누르면 그 선수의 순위 변화를 볼 수 있어요. 같은 2명이 한 팀으로 뛴 경기만 모아서 계산해요.":"이름을 누르면 그 선수의 순위 변화를 볼 수 있어요.";
   const cnt={A:0,B:0,C:0};R.q.forEach(p=>cnt[p.tier.k]++);
   $("#tierSum").innerHTML=!team&&S.ready&&R.q.length?["A","B","C"].map(k=>`${tchip(TIERS[k])}<span class="sub" style="margin:0 6px 0 -2px;align-self:center">${cnt[k]}명</span>`).join(""):"";
   const body=$("#rankBody");
@@ -664,11 +705,11 @@ function renderRank(){
     let cur=null;
     R.q.filter(p=>nameHit([p.id])).forEach(p=>{n++;if(p.tier!==cur){cur=p.tier;h+=`<tr class="tier-h ${cur.k}"><td colspan="10">${tchip(cur,true)}</td></tr>`}h+=rowHtml(p,false)});
     const u=R.u.filter(p=>nameHit([p.id]));n+=u.length;
-    if(u.length){h+=`<tr class="divider"><td colspan="10">${S.minGames}경기 미만 · 순위·등급 미산정</td></tr>`;u.forEach(p=>h+=rowHtml(p,true))}
+    if(u.length){h+=`<tr class="divider"><td colspan="10">${S.minGames}경기 미만 · 순위·등급 미산정${eloOn?` · 점수는 ${S.minGames}경기부터 공개`:""}</td></tr>`;u.forEach(p=>h+=rowHtml(p,true))}
     $("#rankCount").textContent=`${R.all.length}명`;
   }
   if(!n){body.innerHTML=`<div class="empty"><b>'${esc(S.q)}' 이름이 들어간 ${team?"팀":"선수"}이 없어요</b>검색어를 지우면 전체 순위가 보여요.</div>`;return}
-  body.innerHTML=`<div class="tbl-wrap"><table>${RANK_HEAD}<tbody>${h}</tbody></table></div>`;
+  body.innerHTML=`<div class="tbl-wrap"><table>${eloOn?RANK_HEAD.replace("평균 승점","실력점수"):RANK_HEAD}<tbody>${h}</tbody></table></div>`;
 }
 $("#rankMode").onclick=e=>{const b=e.target.closest("button");if(!b)return;S.rankMode=b.dataset.m;$("#rankMode").querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b));renderRank()};
 $("#rankSearch").oninput=e=>{S.q=e.target.value;renderRank()};
@@ -678,7 +719,8 @@ $("#rankBody").onclick=e=>{if(e.target.id==="teamUToggle"){S.showTeamU=!S.showTe
 const byTime=(a,b)=>(a.date+a.createdAt).localeCompare(b.date+b.createdAt);
 function history(pid){
   const ms=S.matches.filter(m=>inPeriod(m.date)).sort(byTime);
-  const dates=[...new Set(ms.map(m=>m.date))];
+  const fin=ranked(ms);
+  const dates=[...new Set(ms.map(m=>m.date))].filter(d=>!fin.elo||d>=fin.elo.start);
   const acc=[],pts=[];let i=0;
   for(const d of dates){
     while(i<ms.length&&ms[i].date<=d)acc.push(ms[i++]);
@@ -728,7 +770,7 @@ function openPlayer(pid,from){
   const periodTxt=periodLabel();
   const mine=[...ms].filter(m=>m.teamA.includes(pid)||m.teamB.includes(pid)).sort(byTime).reverse();
   let h=`<div class="sheet-h"><div><h2 id="pName">${pname}</h2><div class="row" style="gap:8px;margin-top:8px">${now?tchip(me.tier):`<span class="tchip N">순위 미산정</span>`}<span class="sub" style="margin:0">${periodTxt} 기준</span></div></div><button class="xbtn" id="sheetClose" aria-label="닫기">✕</button></div>`;
-  h+=`<div class="pstats"><div><b>${now?now+"위":"–"}</b><span>현재 순위${now?` / ${R.q.length}명`:""}</span></div><div><b>${best?best+"위":"–"}</b><span>최고 순위</span></div><div><b>${me?me.w+"-"+me.d+"-"+me.l:"0-0-0"}</b><span>승-무-패</span></div><div><b>${me&&me.g?me.avg.toFixed(2):"–"}</b><span>평균 승점 · 총 ${me?me.pts:0}점${delta?` · 처음 대비 <span class="${delta>0?"pos":"neg"}">${delta>0?"▲"+delta:"▼"+(-delta)}</span>`:""}</span></div></div>`;
+  h+=`<div class="pstats"><div><b>${now?now+"위":"–"}</b><span>현재 순위${now?` / ${R.q.length}명`:""}</span></div><div><b>${best?best+"위":"–"}</b><span>최고 순위</span></div><div><b>${me?me.w+"-"+me.d+"-"+me.l:"0-0-0"}</b><span>승-무-패</span></div>${R.elo?`<div><b>${me&&me.g>=S.minGames?Math.round(me.elo).toLocaleString():"–"}</b><span>실력점수 · 시작 ${me&&me.grade0?ELO.base[me.grade0].toLocaleString()+`(${me.grade0}조)`:"–"}${me&&me.g<S.minGames?` · ${S.minGames}경기부터 공개`:""}${delta?` · 처음 대비 <span class="${delta>0?"pos":"neg"}">${delta>0?"▲"+delta:"▼"+(-delta)}</span>`:""}</span></div>`:""}<div${R.elo?' hidden':''}><b>${me&&me.g?me.avg.toFixed(2):"–"}</b><span>평균 승점 · 총 ${me?me.pts:0}점${delta?` · 처음 대비 <span class="${delta>0?"pos":"neg"}">${delta>0?"▲"+delta:"▼"+(-delta)}</span>`:""}</span></div></div>`;
   h+=recordCardHtml(pid,ms);
   h+=`<div><h3 class="small">순위 변화</h3><p class="sub">경기가 있었던 날마다 그날까지의 누적 기록으로 계산한 순위예요.</p></div>`;
   if(!rk.length)h+=`<div class="notice">아직 순위 기록이 없어요. ${S.minGames}경기 이상 치르면 그때부터 순위 변화가 그려져요.${me?` (현재 ${me.g}경기)`:""}</div>`;
@@ -737,7 +779,8 @@ function openPlayer(pid,from){
   if(!mine.length)h+=`<p class="sub">이 기간에 치른 경기가 없어요.</p>`;
   mine.slice(0,10).forEach(m=>{const inA=m.teamA.includes(pid),my=inA?m.teamA:m.teamB,op=inA?m.teamB:m.teamA,ms_=inA?m.scoreA:m.scoreB,os=inA?m.scoreB:m.scoreA,r=ms_>os?"W":ms_<os?"L":"D";
     const partner=my.find(x=>x!==pid);
-    h+=`<div class="pm"><span class="res ${r}">${r==="W"?"승":r==="L"?"패":"무"}</span><span class="who">파트너 ${esc(nameOf(partner))}<small>vs ${esc(nameOf(op[0]))} · ${esc(nameOf(op[1]))} · ${m.date.slice(5).replace("-","/")}</small></span><span class="sc">${ms_} : ${os}</span></div>`});
+    const dl=S.eloD&&S.eloD[m.id]!=null?(inA?1:-1)*S.eloD[m.id]:null;
+    h+=`<div class="pm"><span class="res ${r}">${r==="W"?"승":r==="L"?"패":"무"}</span><span class="who">파트너 ${esc(nameOf(partner))}<small>vs ${esc(nameOf(op[0]))} · ${esc(nameOf(op[1]))} · ${m.date.slice(5).replace("-","/")}</small></span><span class="sc">${ms_} : ${os}${dl!=null?`<small class="eld ${dl>=.5?"pos":dl<=-.5?"neg":""}">${fmtDl(dl)}</small>`:""}</span></div>`});
   h+=`</div>`;
   $("#sheet").innerHTML=h;$("#sheetBg").hidden=false;document.body.style.overflow="hidden";
   $("#sheetClose").focus();
@@ -761,7 +804,7 @@ function renderLog(){
     if(m.date!==ld){ld=m.date;const d=new Date(m.date+"T00:00");h+=`<div class="date-h">${m.date.replace(/-/g,".")} (${"일월화수목금토"[d.getDay()]})<button class="link share-btn" type="button" data-share="${esc(m.date)}">결과 공유 이미지</button></div>`}
     const aw=m.scoreA>m.scoreB,dr=m.scoreA===m.scoreB;let del="";
     if(canDelete(m))del=S.pendingDel===m.id?`<span class="confirm">삭제할까요? <button class="link" data-yes="${esc(m.id)}">삭제</button><button class="link" style="color:var(--muted)" data-no>취소</button></span>`:`<button class="link" data-del="${esc(m.id)}">삭제</button>`;
-    h+=`<div class="match"><div class="team ${aw||dr?"":"l"}">${esc(nameOf(m.teamA[0]))}<br>${esc(nameOf(m.teamA[1]))}</div><div class="score">${m.scoreA} : ${m.scoreB}</div><div class="team b ${aw&&!dr?"l":""}">${esc(nameOf(m.teamB[0]))}<br>${esc(nameOf(m.teamB[1]))}</div><div class="meta"><span>${dr?"무승부":aw?"A팀 승":"B팀 승"}${m.test?' <span class="tag">테스트</span>':""}</span>${del}</div></div>`;
+    h+=`<div class="match"><div class="team ${aw||dr?"":"l"}">${esc(nameOf(m.teamA[0]))}<br>${esc(nameOf(m.teamA[1]))}</div><div class="score">${m.scoreA} : ${m.scoreB}</div><div class="team b ${aw&&!dr?"l":""}">${esc(nameOf(m.teamB[0]))}<br>${esc(nameOf(m.teamB[1]))}</div><div class="meta"><span>${dr?"무승부":aw?"A팀 승":"B팀 승"}${S.eloD&&S.eloD[m.id]!=null?` <span class="eld">실력점수 ${(()=>{const v=S.eloD[m.id];return Math.round(Math.abs(v))?`왼쪽 ${fmtDl(v)} · 오른쪽 ${fmtDl(-v)}`:"변동 없음"})()}</span>`:""}${m.test?' <span class="tag">테스트</span>':""}</span>${del}</div></div>`;
   }
   body.innerHTML=h;
 }
@@ -1201,7 +1244,7 @@ async function shareImage(date){
   const yr=date.slice(0,4);
   const before=ranked(S.matches.filter(m=>m.date.slice(0,4)===yr&&m.date<date));
   const after=ranked(S.matches.filter(m=>m.date.slice(0,4)===yr&&m.date<=date));
-  const prevRk={};before.q.forEach(p=>prevRk[p.id]=p.rk);
+  const prevRk={};if(before.elo===after.elo)before.q.forEach(p=>prevRk[p.id]=p.rk);
   const dst=compute(day).filter(p=>p.w>0).sort((a,b)=>b.w-a.w||b.diff-a.diff||a.l-b.l).slice(0,3);
   const top=after.q.slice(0,10);
   const W=1080,P=56,rowH=78;
@@ -1231,11 +1274,11 @@ async function shareImage(date){
       x.fillStyle="#16231d";x.font=F("",24,"d");x.textAlign="center";x.fillText(String(i+1),P+20,y+27);x.textAlign="left";
       x.font=F(700,30);x.fillText(nameOf(p.id),P+60,y+29);x.font=F(500,28);x.fillStyle="#5f6d66";
       x.fillText(`${wdl(p)} · 득실 ${p.diff>0?"+":""}${p.diff}`,P+260,y+29);y+=44});y+=10}
-  if(top.length){y+=60;head(`${yr}년 누적 순위 TOP ${top.length}`);
+  if(top.length){y+=60;head(after.elo?`실력점수 순위 TOP ${top.length}`:`${yr}년 누적 순위 TOP ${top.length}`);
     top.forEach(p=>{y+=14;const was=prevRk[p.id];const dd=was?was-p.rk:null;
       x.fillStyle="#16231d";x.font=F(600,28,"m");x.fillText(String(p.rk).padStart(2," ")+"위",P,y+29);
       x.font=F(700,30);x.fillText(nameOf(p.id),P+120,y+29);
-      x.font=F(500,26);x.fillStyle="#5f6d66";x.fillText(`평균 ${p.avg.toFixed(2)}점 · ${wdl(p)} · 득실 ${p.diff>0?"+":""}${p.diff}`,P+330,y+29);
+      x.font=F(500,26);x.fillStyle="#5f6d66";x.fillText(`${after.elo?Math.round(p.elo).toLocaleString()+"점":"평균 "+p.avg.toFixed(2)+"점"} · ${wdl(p)} · 득실 ${p.diff>0?"+":""}${p.diff}`,P+330,y+29);
       x.textAlign="right";x.font=F(700,28);
       if(dd===null){x.fillStyle="#1d5a47";x.fillText("NEW",W-P,y+29)}else if(dd>0){x.fillStyle="#1f7a4d";x.fillText("▲"+dd,W-P,y+29)}else if(dd<0){x.fillStyle="#b4462f";x.fillText("▼"+(-dd),W-P,y+29)}else{x.fillStyle="#8a958f";x.fillText("-",W-P,y+29)}
       x.textAlign="left";y+=44})}
@@ -1346,7 +1389,7 @@ $("#boardBody").onclick=async e=>{
   }catch(err){msg("#boardMsg","처리하지 못했어요. "+errText(err),true);renderBoard()}
 };
 document.querySelector('.tab[data-tab="board"]').addEventListener("click",()=>{boardSeen();renderBoard()});
-function renderAll(){renderRank();renderLog();renderPickers();renderMembers();renderPair();renderBoard();if(!S.tEdit&&!S.tEntry)renderTour()}
+function renderAll(){S.eloD=eloDeltas();renderRank();renderLog();renderPickers();renderMembers();renderPair();renderBoard();if(!S.tEdit&&!S.tEntry)renderTour()}
 function setStatus(kind,text){const l=$("#live");l.classList.toggle("off",kind!=="ok");$("#liveTxt").textContent=text}
 renderAll();
 
