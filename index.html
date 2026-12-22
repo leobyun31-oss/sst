@@ -368,7 +368,7 @@ a.bn:focus-visible,a.sh:focus-visible,a.ev:focus-visible{outline:3px solid var(-
 </head>
 <body>
 <header class="hero"><div class="hero-in">
-  <div class="club">SST TENNIS<small>복식 랭킹 · 평균 승점 기준</small></div>
+  <div class="club">SST TENNIS</div>
   <span class="hero-r"><button class="instbtn" id="instBtn" type="button" hidden>앱 설치</button><span class="live off" id="live"><i></i><span id="liveTxt">연결 중</span></span></span>
 </div></header>
 
@@ -436,7 +436,7 @@ a.bn:focus-visible,a.sh:focus-visible,a.ev:focus-visible{outline:3px solid var(-
       <p class="sub">팀원 2명씩 고르고 게임 스코어를 입력하세요. 승패는 스코어로 자동 판정됩니다.</p>
       <div id="addGate" class="notice" style="margin-top:12px" hidden></div>
       <form id="addForm" style="display:flex;flex-direction:column;gap:14px;margin-top:14px">
-        <label style="max-width:220px">경기 날짜<input type="date" id="fDate" required></label>
+        <label style="max-width:220px">경기 날짜<input type="date" id="fDate" required><small id="fDateHint" class="sub" style="margin:4px 0 0;font-weight:400">경기한 날과 다음 날까지만 입력할 수 있어요</small></label>
         <div class="court-form">
           <div class="side" id="sideA">
             <h3>A 팀</h3>
@@ -828,7 +828,9 @@ $("#logBody").onclick=async e=>{
 };
 
 const sels=["a1","a2","b1","b2"];
+const yday=()=>{const d=new Date(Date.now()-864e5);return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())};
 function renderPickers(){
+  const fd=$("#fDate");if(fd){if(isAdmin()){fd.removeAttribute("min");fd.removeAttribute("max");$("#fDateHint").textContent="관리자는 지난 날짜도 입력할 수 있어요"}else{fd.min=yday();fd.max=today();if(fd.value<fd.min||fd.value>fd.max)fd.value=today();$("#fDateHint").textContent="경기한 날과 다음 날까지만 입력할 수 있어요"}}
   const act=S.members.filter(m=>m.active!==false).sort((a,b)=>a.name.localeCompare(b.name,"ko"));
   const ch=sels.map(s=>$("#"+s).value);
   sels.forEach((s,i)=>{const el=$("#"+s),v=ch[i];
@@ -848,6 +850,7 @@ $("#addForm").onsubmit=async e=>{
   if(ids.some(x=>!x))return msg("#addMsg","선수 4명을 모두 선택해 주세요.",true);
   if(new Set(ids).size!==4)return msg("#addMsg","같은 선수를 두 번 선택할 수 없어요.",true);
   const date=$("#fDate").value;if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return msg("#addMsg","경기 날짜를 선택해 주세요.",true);
+  if(!isAdmin()){const t=today(),y=yday();if(date>t)return msg("#addMsg","앞으로 있을 날짜의 경기는 저장할 수 없어요.",true);if(date<y)return msg("#addMsg","경기 기록은 경기한 다음 날까지만 입력할 수 있어요. 지난 경기는 관리자에게 요청해 주세요.",true)}
   const tk=t=>[...t].sort().join("|"),pk=(a,b)=>[tk(a),tk(b)].sort().join("~");
   const key=date+"#"+pk([ids[0],ids[1]],[ids[2],ids[3]]);
   const dups=S.matches.filter(m=>m.date===date&&pk(m.teamA,m.teamB)===key.slice(11));
@@ -1429,10 +1432,12 @@ return {
   var GAS=!!(window.google&&google.script&&google.script.run);
   function call(fn){var args=[].slice.call(arguments,1);
     if(GAS)return new Promise(function(res,rej){var r=google.script.run.withSuccessHandler(res).withFailureHandler(rej);r[fn].apply(r,args)});
-    return fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({fn:fn,args:args}),redirect:"follow"})
+    return fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({fn:fn,args:args,pin:pin}),redirect:"follow"})
       .then(function(r){if(!r.ok)throw new Error("서버 응답 오류 ("+r.status+")");return r.json()})
-      .then(function(j){if(!j.ok)throw new Error(j.error||"잠시 후 다시 시도해 주세요.");return j.data})}
-  async function refresh(){try{onData(await call("getData",pin));setStatus("ok","15초마다 자동 갱신")}catch(e){setStatus("off","연결 끊김")}}
+      .then(function(j){if(!j.ok)throw new Error(j.error||"잠시 후 다시 시도해 주세요.");if(j.fresh)fresh=j.fresh;return j.data})}
+  var fresh=null;
+  async function refresh(){if(fresh){var d=fresh;fresh=null;onData(d);setStatus("ok","15초마다 자동 갱신");return}
+    try{onData(await call("getData",pin));setStatus("ok","15초마다 자동 갱신")}catch(e){setStatus("off","연결 끊김")}}
   var API={
     adminMode:"pin",
     me:function(){return deviceId},
